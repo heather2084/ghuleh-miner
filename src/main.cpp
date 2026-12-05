@@ -75,8 +75,13 @@ static void init_benchmark_work(struct work *work, int thr_id)
 
     if (opt_algo == ALGO_VERUS) {
         solution = miner_work_solution(work);
-        if (solution)
-            solution[0] = 7;
+        /* Benchmark VerusHash 2.3 (solution version 9) by default -- it is
+         * what the network mines since Dec 2026. GHULEH_BENCH_V22=1 measures
+         * the 2.2 path (solution version 7) instead. */
+        if (solution) {
+            const char *v22 = getenv("GHULEH_BENCH_V22");
+            solution[0] = (v22 && v22[0] == '1') ? 7 : 9;
+        }
         work->data[30] = thr_id * 0x10000000u;
 #ifdef PRIMO_RANDOMX
     } else if (opt_algo == ALGO_RANDOMX) {
@@ -281,11 +286,15 @@ static void *benchmark_thread(void *userdata)
 
 static void print_startup_banner(void)
 {
-    if (!isatty(fileno(stdout)))
+    if (!isatty(fileno(stdout))) {
+        /* Non-interactive (the Android app's log): plain attribution line. */
+        applog(LOG_INFO, "Ghuleh Miner v%s -- %s", PACKAGE_VERSION, GHULEH_ATTRIBUTION);
         return;
+    }
 
     printf("\n");
-    printf("  \x1B[1;36m>>>\x1B[0m \x1B[1;37mPrimo ARM Miner\x1B[0m \x1B[90mv%s\x1B[0m\n", PACKAGE_VERSION);
+    printf("  \x1B[1;36m>>>\x1B[0m \x1B[1;37mGhuleh Miner\x1B[0m \x1B[90mv%s\x1B[0m\n", PACKAGE_VERSION);
+    printf("  \x1B[90m    %s\x1B[0m\n", GHULEH_ATTRIBUTION);
     printf("  \x1B[90m    Native ARMv8 crypto \x1B[36m|\x1B[90m NEON \x1B[36m|\x1B[90m SHA2 \x1B[36m|\x1B[90m AES\x1B[0m\n");
     printf("\n");
 }

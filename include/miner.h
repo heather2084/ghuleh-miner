@@ -29,6 +29,10 @@ extern "C" {
 #define PACKAGE_NAME "ghuleh-miner"
 #define PACKAGE_VERSION "1.1.0"
 #define USER_AGENT PACKAGE_NAME "/" PACKAGE_VERSION
+/* Required attribution (NOTICE, Primo ARM Miner 1.1.1 GPL-3 section 7 terms):
+ * shown by --version, --help, the startup line and the app About screen. */
+#define GHULEH_ATTRIBUTION "Ghuleh Miner is a modified version of Primo ARM Miner. " \
+    "Includes Primo ARM Miner by PrimoLab (primolab.dev). Not released, endorsed or supported by PrimoLab."
 
 // Limits
 // MAX_POOLS reserves one slot above the user-configurable count for the

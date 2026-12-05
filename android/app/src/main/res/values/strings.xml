@@ -22,7 +22,7 @@
     <string name="help_monitoring_title">Monitoring</string>
     <string name="help_monitoring" formatted="false">The miner serves a read-only, ccminer-compatible status API on port 4068 — it\'s what the dashboard on the home page reads.\n\nAllow network monitoring — also lets other devices on your wifi read it (hashrate, shares, temperature) by connecting to this phone\'s IP on port 4068. It is read-only: nothing on the phone can be changed through it. Off = reachable from this phone only.</string>
     <string name="about_title">About</string>
-    <string name="about_text">Ghuleh Miner %s\n\nA lightweight CPU miner for ARM devices: Verus, Monero, Litecoin + Dogecoin, and Bitcoin. No dev fee.\n\nSource code (GPL-3.0-or-later): github.com/heather2084/ghuleh-miner\nForked from primo-arm-miner: gitlab.com/PrimoLab/primo-arm-miner</string>
+    <string name="about_text">Ghuleh Miner %s\n\nA lightweight CPU miner for ARM devices: Verus, Monero, Litecoin + Dogecoin, and Bitcoin. No dev fee.\n\nSource code (GPL-3.0-or-later): github.com/heather2084/ghuleh-miner\nForked from primo-arm-miner: gitlab.com/PrimoLab/primo-arm-miner\n\nA modified version of Primo ARM Miner. Includes Primo ARM Miner by PrimoLab (primolab.dev). Not released, endorsed or supported by PrimoLab.</string>
     <string name="about_website">github.com/heather2084/ghuleh-miner</string>
     <string name="disclaimer_dont_show">Don\'t show this again</string>
     <string name="disclaimer_accept">I understand</string>

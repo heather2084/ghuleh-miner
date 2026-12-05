@@ -44,3 +44,19 @@ clean-room implementation of that algorithm's combination logic, written
 from a plain-language description rather than derived from CivicLight's
 own source (their repos carry no license, so their code isn't cleared for
 reuse here).
+
+Material from Primo ARM Miner 1.1.1
+-----------------------------------
+Since 1.1.6, src/algorithm/clhash_native.c includes the latency-optimised
+VerusHash 2.3 step (register hand-off of the stored key slots, per-hash
+buffer-term tables, compile-time 2.2/2.3 specialisation) and the
+pbuf_idx ^ 1 neighbour-index form, ported from Primo ARM Miner 1.1.1,
+Copyright (C) 2026 PrimoLab (primolab.dev), GPL-3.0-or-later with additional
+terms under section 7 of the GNU GPL version 3. Per those terms:
+ - Author attribution: "Primo ARM Miner by PrimoLab (primolab.dev)" is
+   preserved here, in --version and --help, in the miner's startup line and
+   in the Android app's About screen.
+ - Ghuleh Miner is a modified version of Primo ARM Miner. It is not the
+   original program and is not released, endorsed or supported by PrimoLab.
+ - No rights are granted under trademark law to the names "Primo ARM Miner",
+   "PrimoLab" or "primolab.dev"; they appear here only as factual attribution.

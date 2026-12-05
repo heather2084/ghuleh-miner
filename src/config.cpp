@@ -306,6 +306,7 @@ static void exit_with_usage(int status)
     if (status) {
         fprintf(stderr, "Try `%s --help' for more information.\n", PACKAGE_NAME);
     } else {
+        printf("%s\n\n", GHULEH_ATTRIBUTION);
         printf("Usage: %s [OPTIONS]\n", PACKAGE_NAME);
         printf("Options:\n");
         printf("  -a, --algo=ALGO       Algorithm: verus, sha256d (BTC), scrypt (LTC), randomx (XMR),\n");
@@ -806,7 +807,7 @@ static void apply_option(int key, const char *arg)
         sync_configured_pool_defaults(true, false);
         break;
     case 'V':
-        printf("%s %s\n", PACKAGE_NAME, PACKAGE_VERSION);
+        printf("%s %s\n%s\n", PACKAGE_NAME, PACKAGE_VERSION, GHULEH_ATTRIBUTION);
         printf("Built for ARM Cortex-A53-tuned native NEON optimizations\n");
         exit(0);
     case 'h':
