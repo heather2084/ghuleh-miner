@@ -200,10 +200,10 @@ static bool verus_use_fused_for_current_cpu(void)
  * __restrict on the underlying functions' params is not part of the function
  * type, so these unqualified signatures bind to the _asm/_noasm symbols. */
 typedef uint64_t (*verus_clhash_x1_fn)(void *, const unsigned char *, uint64_t,
-	uint16_t *, uint16_t *, uint64x2_t *, uint64x2_t *);
+	uint16_t *, uint16_t *, uint64x2_t *, uint64x2_t *, int);
 typedef void (*verus_clhash_x2_fn)(void *, void *, const unsigned char *, const unsigned char *,
 	uint64_t, uint16_t *, uint16_t *, uint64x2_t *, uint64x2_t *,
-	uint16_t *, uint16_t *, uint64x2_t *, uint64x2_t *, uint64_t *, uint64_t *);
+	uint16_t *, uint16_t *, uint64x2_t *, uint64x2_t *, uint64_t *, uint64_t *, int);
 
 /* Select the hand-asm CLHash variant. It is bit-exact with the portable C path
  * (verified by VERUS_X2_SELFTEST, which references _noasm) and measured
@@ -335,14 +335,15 @@ static VERUS_ALWAYS_INLINE void compute_verus_hash(verus_clhash_x1_fn clhash_x1,
 	unsigned char *nonce_bytes, verus_vec128_t * __restrict key_buffer,
 	uint16_t * __restrict mutated_slots, uint16_t * __restrict mirrored_slots,
 	verus_vec128_t * __restrict preserved_values,
-	verus_vec128_t * __restrict preserved_values_mirror)
+	verus_vec128_t * __restrict preserved_values_mirror, int v23)
 {
 	prepare_hash_buf(cur_buf, nonce_bytes);
 
 	const uint64_t intermediate = clhash_x1(key_buffer, cur_buf, kClHashKeyMask,
 	                                          mutated_slots, mirrored_slots,
 	                                          reinterpret_cast<uint64x2_t *>(preserved_values),
-	                                          reinterpret_cast<uint64x2_t *>(preserved_values_mirror));
+	                                          reinterpret_cast<uint64x2_t *>(preserved_values_mirror),
+	                                          v23);
 
 	finalize_verus_hash(hash, cur_buf, intermediate, key_buffer, mutated_slots, mirrored_slots,
 	                    preserved_values, preserved_values_mirror);
@@ -397,6 +398,24 @@ extern "C" int scanhash_verus(int thr_id, struct work *work, uint32_t max_hashes
 	memcpy(solution_bytes, kMergedMiningPrefix, kMergedMiningPrefixBytes);
 	memcpy(solution_bytes + kMergedMiningPrefixBytes, work_solution, kSolutionBytes);
 	uint8_t version = work_solution[0];
+	/* VerusHash 2.3 activates per job by SOLUTION VERSION (>= 9), exactly as
+	 * the daemon/pool select it: the 32-bit LE word at the start of the
+	 * solution (verushash-node hash2b2 / VerusCoin v1.3.0). Versions 4-8
+	 * stay on 2.2, so pre-fork jobs and other Verus-family chains still on
+	 * older versions keep hashing correctly with the same binary. */
+	const uint32_t solution_version = (uint32_t)work_solution[0] |
+		((uint32_t)work_solution[1] << 8) |
+		((uint32_t)work_solution[2] << 16) |
+		((uint32_t)work_solution[3] << 24);
+	const int v23 = solution_version >= 9 ? 1 : 0;
+	{
+		/* Log once per hasher change so the app log shows which VerusHash
+		 * is live (e.g. "VerusHash 2.3 active (solution version 9)"). */
+		static int last_logged_v23 = -1;
+		if (__atomic_exchange_n(&last_logged_v23, v23, __ATOMIC_RELAXED) != v23)
+			applog(LOG_INFO, "VerusHash %s active (solution version %u)",
+			       v23 ? "2.3" : "2.2", solution_version);
+	}
 	uint8_t nonce_space[kNonceBytes] = { 0 };
 
 	if (version >= 7 && work_solution[5] > 0) {
@@ -516,7 +535,7 @@ extern "C" int scanhash_verus(int thr_id, struct work *work, uint32_t max_hashes
 				mutated_slots2, mirrored_slots2,
 				reinterpret_cast<uint64x2_t *>(preserved_values2),
 				reinterpret_cast<uint64x2_t *>(preserved_values_mirror2),
-				&inter_a, &inter_b);
+				&inter_a, &inter_b, v23);
 
 			finalize_verus_hash((unsigned char *)candidate_hash, cur_a, inter_a,
 				key_buffer, mutated_slots, mirrored_slots,
@@ -543,7 +562,7 @@ extern "C" int scanhash_verus(int thr_id, struct work *work, uint32_t max_hashes
 				compute_verus_hash(verusclhash_port2_2_native_noasm,
 					(unsigned char *)ref_hash, scratch, nonce_space,
 					key_buffer, mutated_slots, mirrored_slots,
-					preserved_values, preserved_values_mirror);
+					preserved_values, preserved_values_mirror, v23);
 				if (ref_hash[7] != candidate_hash[7]) {
 					applog(LOG_ERR, "VERUS_X2 selftest FAILED chain A (nonce 0x%08x)", nonce_buf);
 					abort();
@@ -552,7 +571,7 @@ extern "C" int scanhash_verus(int thr_id, struct work *work, uint32_t max_hashes
 				compute_verus_hash(verusclhash_port2_2_native_noasm,
 					(unsigned char *)ref_hash, scratch, nonce_space_b,
 					key_buffer, mutated_slots, mirrored_slots,
-					preserved_values, preserved_values_mirror);
+					preserved_values, preserved_values_mirror, v23);
 				if (ref_hash[7] != candidate_b[7]) {
 					applog(LOG_ERR, "VERUS_X2 selftest FAILED chain B (nonce 0x%08x)", nonce_buf + 1);
 					abort();
@@ -605,7 +624,7 @@ extern "C" int scanhash_verus(int thr_id, struct work *work, uint32_t max_hashes
 				compute_verus_hash(fn, (unsigned char *)candidate_hash,
 					(unsigned char *)blockhash_half, nonce_space, key_buffer,
 					mutated_slots, mirrored_slots, preserved_values,
-					preserved_values_mirror);
+					preserved_values_mirror, v23);
 				scanned_hashes++;
 				nonce_buf++;
 

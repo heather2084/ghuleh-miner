@@ -1,5 +1,7 @@
 /*
- * CLHash for VerusHash v2.2 — ARM NEON implementation.
+ * CLHash for VerusHash v2.2 / v2.3 — ARM NEON implementation.
+ * v2.3 (solution version 9+) = v2.2 plus verus_v23_step() per round, enabled
+ * by the trailing `v23` argument of each entry point.
  *
  * The hashing core is an ARM NEON translation of the Verus CLHash variant:
  *   Copyright (c) 2018 Michael Toutonghi
@@ -234,8 +236,14 @@ static inline uint64x2_t verus_clhash_case(uint64_t switch_val, uint64x2_t acc,
                     const uint64x2_t tempb2 = veorq_u64(vreinterpretq_u64_s16(tempb1), temp12);
                     vst1q_u64((uint64_t*)prand, tempb2);
                 } else {
-                    vst1q_u64((uint64_t*)prand, vld1q_u64((uint64_t*)prandex));
+                    // STORE ORDER MATTERS when prand == prandex (aliased slots, ~6% of hashes
+                    // hit it on some round): the reference stores prandex FIRST, then prand,
+                    // so the aliased slot ends up holding the OLD *prandex value. Storing prand
+                    // first (the previous order here) left the new value instead -> a wrong
+                    // hash and a rejected share whenever this case hit an aliased round.
+                    const uint64x2_t tempb3 = vld1q_u64((uint64_t*)prandex);
                     vst1q_u64((uint64_t*)prandex, tempa2);
+                    vst1q_u64((uint64_t*)prand, tempb3);
                     const uint64x2_t tempb4 = vld1q_u64((uint64_t*)pbuf);
                     acc = veorq_u64(tempb4, acc);
                 }
@@ -259,8 +267,14 @@ static inline uint64x2_t verus_clhash_case(uint64_t switch_val, uint64x2_t acc,
 
                 const uint64x2_t tempa1 = vld1q_u64((const uint64_t *)prand);
                 const int16x8_t tempa2 = vqrdmulhq_s16(vreinterpretq_s16_u64(acc), vreinterpretq_s16_u64(tempa1));
-                vst1q_u64((uint64_t *)prand, vld1q_u64((const uint64_t *)prandex));
+                // STORE ORDER MATTERS when prand == prandex (aliased slots, ~6% of hashes
+                // hit it on some round): the reference stores prandex FIRST, then prand,
+                // so the aliased slot ends up holding the OLD *prandex value. Storing prand
+                // first (the previous order here) left the new value instead -> a wrong
+                // hash and a rejected share whenever this case hit an aliased round.
+                const uint64x2_t tempa4 = vld1q_u64((const uint64_t *)prandex);
                 vst1q_u64((uint64_t *)prandex, veorq_u64(tempa1, vreinterpretq_u64_s16(tempa2)));
+                vst1q_u64((uint64_t *)prand, tempa4);
                 break;
             }
 
@@ -307,8 +321,14 @@ static inline uint64x2_t verus_clhash_case(uint64_t switch_val, uint64x2_t acc,
                 const uint64x2_t tempa1 = vld1q_u64((uint64_t*)prand);
                 const int16x8_t tempa2 = vqrdmulhq_s16(vreinterpretq_s16_u64(acc), 
                                                        vreinterpretq_s16_u64(tempa1));
-                vst1q_u64((uint64_t*)prand, vld1q_u64((uint64_t*)prandex));
+                // STORE ORDER MATTERS when prand == prandex (aliased slots, ~6% of hashes
+                // hit it on some round): the reference stores prandex FIRST, then prand,
+                // so the aliased slot ends up holding the OLD *prandex value. Storing prand
+                // first (the previous order here) left the new value instead -> a wrong
+                // hash and a rejected share whenever this case hit an aliased round.
+                const uint64x2_t tempa4 = vld1q_u64((uint64_t*)prandex);
                 vst1q_u64((uint64_t*)prandex, veorq_u64(tempa1, vreinterpretq_u64_s16(tempa2)));
+                vst1q_u64((uint64_t*)prand, tempa4);
                 break;
             }
             
@@ -360,6 +380,43 @@ static inline uint64x2_t verus_clhash_case(uint64_t switch_val, uint64x2_t acc,
         return acc;
 }
 
+// VerusHash 2.3 (solution version 9+): one extra step at the end of EVERY
+// round, after the case body has written its two key slots. Translated from
+// the official VerusCoin v1.3.0 verusclhash_sv2_2_loop_port (v2_3 == true):
+//   pi = selector & 3; p,q,px,qx = pbuf_copy[pi], [pi^1], [pi^2], [pi^3]
+//   rcst = {lo: i + 1, hi: 0xffffffffffffffff}
+//   clp  = clmul(p ^ qx ^ *prand ^ *prandex)        (imm 0x10 = lo x hi)
+//   clq  = clmul(q ^ px ^ (p ^ clp ^ rcst))
+//   acc ^= clp ^ clq ^ rcst
+// It only READS the key (prand/prandex may alias - plain loads, no restrict),
+// so the FixKey journal/restore path is unaffected. clmul_native(a, a, _)
+// computes hi(a) x lo(a), the same product as the reference's lo x hi.
+static inline uint64x2_t verus_v23_step(uint64x2_t acc, uint64_t i, uint64_t selector,
+        const uint64x2_t * __restrict pbuf_copy,
+        const uint64x2_t *prand, const uint64x2_t *prandex)
+    __attribute__((always_inline));
+static inline uint64x2_t verus_v23_step(uint64x2_t acc, uint64_t i, uint64_t selector,
+        const uint64x2_t * __restrict pbuf_copy,
+        const uint64x2_t *prand, const uint64x2_t *prandex)
+{
+        const uint64_t pi = selector & 3;
+        const uint64x2_t p  = pbuf_copy[pi];
+        const uint64x2_t q  = pbuf_copy[pi ^ 1];
+        const uint64x2_t px = pbuf_copy[pi ^ 2];
+        const uint64x2_t qx = pbuf_copy[pi ^ 3];
+        const uint64x2_t rcst = vcombine_u64(vcreate_u64(i + 1), vcreate_u64(~0ULL));
+
+        const uint64x2_t addp = veorq_u64(veorq_u64(p, qx),
+                veorq_u64(vld1q_u64((const uint64_t *)prand), vld1q_u64((const uint64_t *)prandex)));
+        const uint64x2_t clp = clmul_native(addp, addp, 0x10);
+        const uint64x2_t p2 = veorq_u64(veorq_u64(p, clp), rcst);
+
+        const uint64x2_t addq = veorq_u64(veorq_u64(q, px), p2);
+        const uint64x2_t clq = clmul_native(addq, addq, 0x10);
+
+        return veorq_u64(acc, veorq_u64(veorq_u64(clp, clq), rcst));
+}
+
 // One iteration of the CLHash repeat loop, factored out so the x2 path can
 // interleave two independent accumulator chains through the same case bodies.
 // always_inline: this must collapse back into the caller's loop exactly as the
@@ -369,19 +426,24 @@ static inline uint64x2_t verus_clhash_iter(uint64x2_t acc,
         const uint64x2_t * __restrict pbuf_copy,
         uint64_t keyMask,
         uint16_t * __restrict fixrand_slot, uint16_t * __restrict fixrandex_slot,
-        uint64x2_t * __restrict g_prand_slot, uint64x2_t * __restrict g_prandex_slot)
+        uint64x2_t * __restrict g_prand_slot, uint64x2_t * __restrict g_prandex_slot,
+        uint64_t i, int v23)
     __attribute__((always_inline));
 static inline uint64x2_t verus_clhash_iter(uint64x2_t acc,
         uint64x2_t * __restrict randomsource,
         const uint64x2_t * __restrict pbuf_copy,
         uint64_t keyMask,
         uint16_t * __restrict fixrand_slot, uint16_t * __restrict fixrandex_slot,
-        uint64x2_t * __restrict g_prand_slot, uint64x2_t * __restrict g_prandex_slot)
+        uint64x2_t * __restrict g_prand_slot, uint64x2_t * __restrict g_prandex_slot,
+        uint64_t i, int v23)
 {
         const verus_iter_ctx_t ctx = verus_clhash_prologue(acc, randomsource, pbuf_copy,
                 keyMask, fixrand_slot, fixrandex_slot, g_prand_slot, g_prandex_slot);
-        return verus_clhash_case(ctx.selector & 0x1c, acc, ctx.selector,
+        acc = verus_clhash_case(ctx.selector & 0x1c, acc, ctx.selector,
                 ctx.prand, ctx.prandex, ctx.pbuf, ctx.pbsf);
+        if (v23)
+                acc = verus_v23_step(acc, i, ctx.selector, pbuf_copy, ctx.prand, ctx.prandex);
+        return acc;
 }
 
 // Core native CLHash implementation matching __verusclmulwithoutreduction64alignedrepeat_port2_2
@@ -389,7 +451,7 @@ static inline uint64x2_t verus_clhash_iter(uint64x2_t acc,
 // compiled variant gets its own copy, no cross-variant symbol clash.
 static uint64x2_t __verusclmulwithoutreduction64alignedrepeat_port2_2_native(uint64x2_t *randomsource, const uint64x2_t buf[4], uint64_t keyMask,
                                                                        uint16_t *__restrict fixrand, uint16_t *__restrict fixrandex,
-                                                                       uint64x2_t *g_prand, uint64x2_t *g_prandex) {
+                                                                       uint64x2_t *g_prand, uint64x2_t *g_prandex, int v23) {
 
     // Create pbuf_copy matching portable version exactly
     const uint64x2_t pbuf_copy[4] = {
@@ -405,7 +467,7 @@ static uint64x2_t __verusclmulwithoutreduction64alignedrepeat_port2_2_native(uin
     // Main loop - 32 iterations matching portable version exactly
     for (uint64_t i = 0; i < 32; i++) {
         acc = verus_clhash_iter(acc, randomsource, pbuf_copy, keyMask,
-                                fixrand + i, fixrandex + i, g_prand + i, g_prandex + i);
+                                fixrand + i, fixrandex + i, g_prand + i, g_prandex + i, i, v23);
     }
 
 
@@ -429,7 +491,8 @@ void CLHASH_SYM(verusclhash_port2_2_x2_native)(void * __restrict random1, void *
                                    uint64x2_t * __restrict g_prand1, uint64x2_t * __restrict g_prandex1,
                                    uint16_t * __restrict fixrand2, uint16_t * __restrict fixrandex2,
                                    uint64x2_t * __restrict g_prand2, uint64x2_t * __restrict g_prandex2,
-                                   uint64_t * __restrict result1, uint64_t * __restrict result2) {
+                                   uint64_t * __restrict result1, uint64_t * __restrict result2,
+                                   int v23) {
 
     uint64x2_t * __restrict rs1 = (uint64x2_t *)random1;
     uint64x2_t * __restrict rs2 = (uint64x2_t *)random2;
@@ -454,9 +517,9 @@ void CLHASH_SYM(verusclhash_port2_2_x2_native)(void * __restrict random1, void *
 
     for (uint64_t i = 0; i < 32; i++) {
         acc1 = verus_clhash_iter(acc1, rs1, pbuf_copy1, keyMask,
-                                 fixrand1 + i, fixrandex1 + i, g_prand1 + i, g_prandex1 + i);
+                                 fixrand1 + i, fixrandex1 + i, g_prand1 + i, g_prandex1 + i, i, v23);
         acc2 = verus_clhash_iter(acc2, rs2, pbuf_copy2, keyMask,
-                                 fixrand2 + i, fixrandex2 + i, g_prand2 + i, g_prandex2 + i);
+                                 fixrand2 + i, fixrandex2 + i, g_prand2 + i, g_prandex2 + i, i, v23);
     }
 
 
@@ -484,7 +547,8 @@ void CLHASH_SYM(verusclhash_port2_2_x2f_native)(void * __restrict random1, void 
                                     uint64x2_t * __restrict g_prand1, uint64x2_t * __restrict g_prandex1,
                                     uint16_t * __restrict fixrand2, uint16_t * __restrict fixrandex2,
                                     uint64x2_t * __restrict g_prand2, uint64x2_t * __restrict g_prandex2,
-                                    uint64_t * __restrict result1, uint64_t * __restrict result2) {
+                                    uint64_t * __restrict result1, uint64_t * __restrict result2,
+                                   int v23) {
 
     uint64x2_t * __restrict rs1 = (uint64x2_t *)random1;
     uint64x2_t * __restrict rs2 = (uint64x2_t *)random2;
@@ -535,6 +599,10 @@ void CLHASH_SYM(verusclhash_port2_2_x2f_native)(void * __restrict random1, void 
         }
 #undef VERUS_FUSE_ROW
 #undef VERUS_FUSE_CASE
+        if (v23) {
+            acc1 = verus_v23_step(acc1, i, c1.selector, pbuf_copy1, c1.prand, c1.prandex);
+            acc2 = verus_v23_step(acc2, i, c2.selector, pbuf_copy2, c2.prand, c2.prandex);
+        }
     }
 
     const uint64x2_t fold = vcombine_u64(vcreate_u64(0x10000), vcreate_u64(0));
@@ -545,12 +613,12 @@ void CLHASH_SYM(verusclhash_port2_2_x2f_native)(void * __restrict random1, void 
 __attribute__((noinline))
 uint64_t CLHASH_SYM(verusclhash_port2_2_native)(void *random, const unsigned char buf[64], uint64_t keyMask,
                                     uint16_t *__restrict fixrand, uint16_t *__restrict fixrandex,
-                                    uint64x2_t *g_prand, uint64x2_t *g_prandex) {
+                                    uint64x2_t *g_prand, uint64x2_t *g_prandex, int v23) {
 
     uint64x2_t *rs64 = (uint64x2_t *)random;
     const uint64x2_t *string = (const uint64x2_t *)buf;
 
-    uint64x2_t acc = __verusclmulwithoutreduction64alignedrepeat_port2_2_native(rs64, string, keyMask, fixrand, fixrandex, g_prand, g_prandex);
+    uint64x2_t acc = __verusclmulwithoutreduction64alignedrepeat_port2_2_native(rs64, string, keyMask, fixrand, fixrandex, g_prand, g_prandex, v23);
 
     acc = veorq_u64(acc, vcombine_u64(vcreate_u64(0x10000), vcreate_u64(0)));
 

@@ -133,21 +133,21 @@ static inline uint64_t precompReduction64_native(uint64x2_t A) {
 #define CLHASH_DECLARE_VARIANT(sfx)                                                             \
     uint64_t verusclhash_port2_2_native##sfx(void *random, const unsigned char buf[64],         \
         uint64_t keyMask, uint16_t *__restrict fixrand, uint16_t *__restrict fixrandex,          \
-        uint64x2_t *g_prand, uint64x2_t *g_prandex);                                             \
+        uint64x2_t *g_prand, uint64x2_t *g_prandex, int v23);                                           \
     void verusclhash_port2_2_x2_native##sfx(void *__restrict random1, void *__restrict random2,  \
         const unsigned char buf1[64], const unsigned char buf2[64], uint64_t keyMask,            \
         uint16_t *__restrict fixrand1, uint16_t *__restrict fixrandex1,                          \
         uint64x2_t *__restrict g_prand1, uint64x2_t *__restrict g_prandex1,                      \
         uint16_t *__restrict fixrand2, uint16_t *__restrict fixrandex2,                          \
         uint64x2_t *__restrict g_prand2, uint64x2_t *__restrict g_prandex2,                      \
-        uint64_t *__restrict result1, uint64_t *__restrict result2);                             \
+        uint64_t *__restrict result1, uint64_t *__restrict result2, int v23);                             \
     void verusclhash_port2_2_x2f_native##sfx(void *__restrict random1, void *__restrict random2, \
         const unsigned char buf1[64], const unsigned char buf2[64], uint64_t keyMask,            \
         uint16_t *__restrict fixrand1, uint16_t *__restrict fixrandex1,                          \
         uint64x2_t *__restrict g_prand1, uint64x2_t *__restrict g_prandex1,                      \
         uint16_t *__restrict fixrand2, uint16_t *__restrict fixrandex2,                          \
         uint64x2_t *__restrict g_prand2, uint64x2_t *__restrict g_prandex2,                      \
-        uint64_t *__restrict result1, uint64_t *__restrict result2);
+        uint64_t *__restrict result1, uint64_t *__restrict result2, int v23);
 
 CLHASH_DECLARE_VARIANT(_asm)
 CLHASH_DECLARE_VARIANT(_noasm)
